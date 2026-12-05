@@ -34,7 +34,7 @@ keep_vars = true
 #   "required" - every request must be signed in (only after iOS sends tokens)
 [vars]
 FIREBASE_PROJECT_ID = "wordaround-97f86"
-AUTH_MODE = "off"
+AUTH_MODE = "optional"
 ALLOWED_ORIGINS = "https://wordaround-site.pages.dev,https://*.wordaround-site.pages.dev,http://localhost:*"
 RATE_LIMIT_PER_MINUTE = "30"
 
