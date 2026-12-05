@@ -23,6 +23,21 @@ name = "wordaround-gemini-proxy"
 main = "src/index.js"
 compatibility_date = "2025-09-23"
 
+# Keep plain-text variables set in the Cloudflare dashboard on deploy (by
+# default `wrangler deploy` replaces them with the [vars] below). Secrets are
+# always kept.
+keep_vars = true
+
+# Sign-in check, CORS and rate limit (src/auth.js). Roll out in this order:
+#   "off"      - no check; CORS lets the site send the Authorization header
+#   "optional" - a token that is sent must be valid; none still passes (iOS today)
+#   "required" - every request must be signed in (only after iOS sends tokens)
+[vars]
+FIREBASE_PROJECT_ID = "wordaround-97f86"
+AUTH_MODE = "off"
+ALLOWED_ORIGINS = "https://wordaround-site.pages.dev,https://*.wordaround-site.pages.dev,http://localhost:*"
+RATE_LIMIT_PER_MINUTE = "30"
+
 # Keep the worker free-tier friendly: no Durable Objects, no R2, no D1, no KV.
 # Provider cooldown state is in-memory, per Worker instance only.
 

@@ -26,6 +26,7 @@
  */
 
 import { routeAIRequest } from "./router/router.js";
+import { withAuth } from "./auth.js";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json",
@@ -46,7 +47,10 @@ const SPEAKING_TOPIC_PATH = "/api/speaking/topic";
 const AZURE_TOKEN_PATH = "/api/speech/azure-token";
 const LISTENING_TRANSCRIBE_PATH = "/api/listening/transcribe";
 
-export default {
+/* Wrapped below by withAuth (auth.js): CORS for the site's own origins, the
+   Firebase sign-in check and a per-person rate limit. The endpoints are
+   untouched. */
+const app = {
   async fetch(request, env) {
     // CORS preflight — harmless for iOS, required if you ever hit this
     // Worker from a browser.
@@ -95,6 +99,8 @@ export default {
     return handlePromptProxy(request, env);
   },
 };
+
+export default withAuth(app);
 
 /**
  * Generic prompt proxy. Preserves the original wire contract:
