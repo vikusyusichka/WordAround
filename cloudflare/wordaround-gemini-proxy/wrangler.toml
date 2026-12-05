@@ -38,8 +38,17 @@ AUTH_MODE = "optional"
 ALLOWED_ORIGINS = "https://wordaround-site.pages.dev,https://*.wordaround-site.pages.dev,http://localhost:*"
 RATE_LIMIT_PER_MINUTE = "30"
 
-# Keep the worker free-tier friendly: no Durable Objects, no R2, no D1, no KV.
+# Keep the worker free-tier friendly: no Durable Objects, no R2, no KV.
 # Provider cooldown state is in-memory, per Worker instance only.
 
 [ai]
 binding = "AI"
+
+# AI requests per person and day (src/usage.js): counts only, no content.
+# Table: schema/usage.sql, applied with
+#   wrangler d1 execute wordaround-usage --remote --file schema/usage.sql
+# Without this binding nothing is counted and nothing else changes.
+[[d1_databases]]
+binding = "USAGE_DB"
+database_name = "wordaround-usage"
+database_id = "caf5a817-dc8d-4af0-b3f2-feca88f722e5"

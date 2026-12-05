@@ -48,8 +48,8 @@ const AZURE_TOKEN_PATH = "/api/speech/azure-token";
 const LISTENING_TRANSCRIBE_PATH = "/api/listening/transcribe";
 
 /* Wrapped below by withAuth (auth.js): CORS for the site's own origins, the
-   Firebase sign-in check and a per-person rate limit. The endpoints are
-   untouched. */
+   Firebase sign-in check, a per-person rate limit and the per-person daily
+   count of AI requests (usage.js, D1). The endpoints are untouched. */
 const app = {
   async fetch(request, env) {
     // CORS preflight — harmless for iOS, required if you ever hit this
