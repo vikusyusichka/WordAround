@@ -782,7 +782,7 @@ function arrayBufferToBase64(buffer) {
 /**
  * Describe Picture — fetches a random landscape photo from Unsplash and
  * returns a simplified shape the iOS app can decode directly:
- *   { id, imageURL, authorName, authorURL }
+ *   { id, imageURL, authorName, authorURL, altDescription, description }
  *
  * The Unsplash access key lives ONLY as the Worker secret
  * `UNSPLASH_ACCESS_KEY`. Set it once with:
@@ -840,9 +840,17 @@ async function handleDescribePictureRandomImage(env) {
     typeof photo?.user?.links?.html === "string"
       ? photo.user.links.html
       : "https://unsplash.com";
+  // What the photo shows, in Unsplash's words (either may be empty). The
+  // feedback AI never sees the image itself, so the web app gives it these to
+  // tell a description of this photo from one of some other scene. Clients
+  // that do not know the keys (iOS Codable) ignore them.
+  const altDescription =
+    typeof photo?.alt_description === "string" ? photo.alt_description.trim() : "";
+  const description =
+    typeof photo?.description === "string" ? photo.description.trim() : "";
 
   return new Response(
-    JSON.stringify({ id, imageURL, authorName, authorURL }),
+    JSON.stringify({ id, imageURL, authorName, authorURL, altDescription, description }),
     { status: 200, headers: JSON_HEADERS }
   );
 }
