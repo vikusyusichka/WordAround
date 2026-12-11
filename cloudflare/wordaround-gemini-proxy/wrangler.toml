@@ -17,7 +17,12 @@
 #   wrangler secret put AZURE_SPEECH_REGION # e.g. westeurope
 #
 # Optional model overrides (vars, not secrets) — defaults are sensible:
-#   GEMINI_MODEL, GROQ_MODEL, CEREBRAS_MODEL, COHERE_MODEL, DEEPSEEK_MODEL
+#   GEMINI_MODEL, GROQ_MODEL, CEREBRAS_MODEL, COHERE_MODEL, DEEPSEEK_MODEL, CLAUDE_MODEL
+#
+# Paid Premium (src/billing.js, src/limits.js; README "Paid Premium"):
+#   wrangler secret put ANTHROPIC_API_KEY      # Claude Haiku 5.5 for Premium accounts only
+#   wrangler secret put PADDLE_API_KEY         # Paddle server-side API key (sandbox: pdl_sdbx_apikey_…)
+#   wrangler secret put PADDLE_WEBHOOK_SECRET  # Paddle notification destination's secret key
 
 name = "wordaround-gemini-proxy"
 main = "src/index.js"
@@ -37,6 +42,27 @@ FIREBASE_PROJECT_ID = "wordaround-97f86"
 AUTH_MODE = "optional"
 ALLOWED_ORIGINS = "https://wordaround-site.pages.dev,https://*.wordaround-site.pages.dev,http://localhost:*"
 RATE_LIMIT_PER_MINUTE = "30"
+
+# Paid Premium. "sandbox" until the owner is a registered seller; then "production".
+PADDLE_ENV = "sandbox"
+# Paddle price ids (pri_…, not secret). Each plan has one price WITH the 30-day
+# trial (first subscription of an account) and one WITHOUT (every later one).
+# Uncomment and fill in from the Paddle dashboard (or set them in the Cloudflare
+# dashboard: keep_vars keeps those, but a line here would overwrite them).
+# Not set = checkout answers 503 "Payment is not set up yet."
+# PADDLE_PRICE_MONTHLY = "pri_…"
+# PADDLE_PRICE_MONTHLY_TRIAL = "pri_…"
+# PADDLE_PRICE_YEARLY = "pri_…"
+# PADDLE_PRICE_YEARLY_TRIAL = "pri_…"
+# Kill switches, no code change needed: "off" = Premium AI uses the free chain /
+# no server caps at all.
+PREMIUM_MODEL = "on"
+LIMITS = "on"
+# Caps (defaults shown; see src/limits.js).
+# FREE_REQUESTS_PER_DAY = "60"
+# PREMIUM_REQUESTS_PER_DAY = "400"
+# PREMIUM_TRANSCRIBE_MINUTES_PER_MONTH = "300"
+# PREMIUM_AZURE_TOKENS_PER_MONTH = "60"
 
 # Keep the worker free-tier friendly: no Durable Objects, no R2, no KV.
 # Provider cooldown state is in-memory, per Worker instance only.

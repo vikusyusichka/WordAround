@@ -66,6 +66,17 @@ export function chainForTask(task) {
   return kind === "fast" ? FAST_CHAIN : ANALYSIS_CHAIN;
 }
 
+/**
+ * The chain for one request. A paid Premium account gets Claude (Haiku) in
+ * front of the task's free chain, which stays behind it as the fallback.
+ * The var PREMIUM_MODEL = "off" turns Claude off without a code change.
+ */
+export function chainForRequest(task, env, { premium = false } = {}) {
+  const free = chainForTask(task);
+  const claudeOn = String(env?.PREMIUM_MODEL ?? "on").toLowerCase() !== "off";
+  return premium && claudeOn ? ["claude", ...free] : free;
+}
+
 // --- Cooldown (in-memory, per instance) ------------------------------------
 
 const COOLDOWN_MS = 60_000;
@@ -88,14 +99,19 @@ export function markProviderCooldown(providerName, reason) {
   );
 }
 
+/** Test seam. */
+export function __resetCooldowns() {
+  providerCooldowns.clear();
+}
+
 // --- Router -----------------------------------------------------------------
 
 /**
  * Routes a normalized AI request through the task's provider chain.
  * `request.meta` (optional) carries language/level/seed for local fallbacks.
  */
-export async function routeAIRequest(request, env) {
-  const chain = chainForTask(request.task);
+export async function routeAIRequest(request, env, options = {}) {
+  const chain = chainForRequest(request.task, env, options);
   const attempts = [];
 
   logDebug(

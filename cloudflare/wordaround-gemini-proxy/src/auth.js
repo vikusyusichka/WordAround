@@ -22,6 +22,12 @@
  *      binding is the real limit).
  *   4. Usage: with the D1 binding `USAGE_DB`, each successful request adds
  *      one to today's count for (uid, kind) — see usage.js. Counts only.
+ *   5. Premium and caps: for a signed-in uid, reads its paid Premium
+ *      (entitlements.js) and refuses a request over its cap with 402
+ *      (limits.js). The endpoint gets `{ uid, premium }` as a 4th argument.
+ *   6. The Paddle webhook (/api/billing/webhook) is server to server: it skips
+ *      CORS, the sign-in check and the rate limit, and checks Paddle's
+ *      signature itself (billing.js).
  *
  * Vars (wrangler.toml [vars], not secrets — none of these are secret):
  *   FIREBASE_PROJECT_ID   e.g. "wordaround-97f86"   (required unless AUTH_MODE=off)
@@ -32,6 +38,12 @@
  */
 
 import { recordUsage, usageKind } from "./usage.js";
+import { isPremiumRow, readEntitlement } from "./entitlements.js";
+import { checkLimit, TRANSCRIBE_SECONDS_KIND } from "./limits.js";
+import { BILLING_WEBHOOK_PATH } from "./billing.js";
+
+/** Set by the transcription endpoint for the counter; never sent to the client. */
+export const AUDIO_SECONDS_HEADER = "X-WA-Audio-Seconds";
 
 const GOOGLE_JWKS_URL =
   "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
@@ -47,6 +59,12 @@ const CLOCK_SKEW_SECONDS = 300;
  */
 export const withAuth = (app, deps = {}) => ({
   async fetch(request, env, ctx) {
+    const now = (deps.now ?? Date.now)();
+    /* Paddle calls this one: no browser, no Firebase token. */
+    if (new URL(request.url).pathname === BILLING_WEBHOOK_PATH) {
+      return app.fetch(request, env, ctx, { uid: null, premium: false });
+    }
+
     const cors = corsHeaders(request, env);
 
     if (request.method === "OPTIONS") {
@@ -73,15 +91,40 @@ export const withAuth = (app, deps = {}) => ({
     /* Read before the endpoint consumes the request; counted only once it
        answered successfully. */
     const kind = env.USAGE_DB && request.method === "POST" ? await usageKind(request) : null;
-    const response = await app.fetch(request, env, ctx);
+
+    /* Paid Premium (Paddle, via D1). If D1 cannot be read the account is
+       treated as free and not capped, so an outage never blocks anyone. */
+    let premium = false;
+    if (auth.uid && env.USAGE_DB) {
+      try {
+        premium = isPremiumRow(await readEntitlement(env.USAGE_DB, auth.uid), now);
+        if (kind) {
+          const over = await checkLimit(env.USAGE_DB, { env, uid: auth.uid, premium, kind, now });
+          if (over) {
+            console.warn(`limit reached: ${over.cap} kind=${kind}`);
+            return json({ error: "limit", kind: over.kind }, 402, cors);
+          }
+        }
+      } catch (error) {
+        console.warn("premium/limits not checked:", messageOf(error));
+      }
+    }
+
+    const response = await app.fetch(request, env, ctx, { uid: auth.uid, premium });
     if (kind && response.ok) {
-      const write = recordUsage(env.USAGE_DB, {
-        uid: auth.uid,
-        kind,
-        now: (deps.now ?? Date.now)(),
-      }).catch((error) =>
-        console.warn("usage not recorded:", error instanceof Error ? error.message : String(error)),
-      );
+      const seconds = Number(response.headers.get(AUDIO_SECONDS_HEADER));
+      const write = (async () => {
+        await recordUsage(env.USAGE_DB, { uid: auth.uid, kind, now });
+        if (Number.isFinite(seconds) && seconds > 0) {
+          await recordUsage(env.USAGE_DB, {
+            uid: auth.uid,
+            kind: TRANSCRIBE_SECONDS_KIND,
+            amount: Math.ceil(seconds),
+            now,
+            random: () => 1, // the request's own write already did the cleanup roll
+          });
+        }
+      })().catch((error) => console.warn("usage not recorded:", messageOf(error)));
       /* After the response, so counting never slows or breaks an answer. */
       if (ctx?.waitUntil) ctx.waitUntil(write);
       else await write;
@@ -89,6 +132,7 @@ export const withAuth = (app, deps = {}) => ({
     /* Re-wrap so the headers are mutable, then put the request's CORS
        headers over whatever the endpoint set. */
     const out = new Response(response.body, response);
+    out.headers.delete(AUDIO_SECONDS_HEADER);
     for (const [name, value] of Object.entries(cors)) out.headers.set(name, value);
     return out;
   },
@@ -99,7 +143,7 @@ export const withAuth = (app, deps = {}) => ({
 /** The CORS headers for this request, or null when its Origin is not allowed. */
 export const corsHeaders = (request, env) => {
   const base = {
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Max-Age": "600",
   };
@@ -265,6 +309,8 @@ const allowRequest = async (key, env, deps) => {
 export const __resetRateLimit = () => fallbackCounters.clear();
 
 // MARK: - Helpers
+
+const messageOf = (error) => (error instanceof Error ? error.message : String(error));
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
