@@ -18,6 +18,12 @@
  *   POST /api/shadowing/phrases              → Gemini phrase generation (JSON)
  *   POST /api/pronunciation/content          → Gemini pronunciation items (JSON)
  *   POST /api/speech/azure-token             → short-lived Azure Speech token
+ *   GET  /api/billing/status, POST /api/billing/{checkout,portal,webhook}
+ *                                            → paid Premium through Paddle (billing.js)
+ *
+ * Paid Premium accounts (web only: a verified Firebase token + an active
+ * Paddle subscription) get Claude Haiku first on `POST /`, then the free
+ * chain; everyone else, the iOS app included, is served exactly as before.
  *
  * Extra secrets (set once, never committed):
  *   wrangler secret put UNSPLASH_ACCESS_KEY
@@ -26,7 +32,8 @@
  */
 
 import { routeAIRequest } from "./router/router.js";
-import { withAuth } from "./auth.js";
+import { AUDIO_SECONDS_HEADER, withAuth } from "./auth.js";
+import { BILLING_PREFIX, handleBilling } from "./billing.js";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json",
@@ -50,12 +57,21 @@ const LISTENING_TRANSCRIBE_PATH = "/api/listening/transcribe";
 /* Wrapped below by withAuth (auth.js): CORS for the site's own origins, the
    Firebase sign-in check, a per-person rate limit and the per-person daily
    count of AI requests (usage.js, D1). The endpoints are untouched. */
+/* `auth` = { uid, premium } from withAuth: uid of a verified Firebase token
+   (null without one, e.g. the iOS app today), premium = paid Premium now. */
 const app = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx, auth = { uid: null, premium: false }) {
     // CORS preflight — harmless for iOS, required if you ever hit this
     // Worker from a browser.
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: JSON_HEADERS });
+    }
+
+    const pathname = new URL(request.url).pathname;
+
+    // Paid Premium (Paddle): status (GET), checkout, portal, webhook.
+    if (pathname.startsWith(BILLING_PREFIX)) {
+      return handleBilling(request, env, auth);
     }
 
     if (request.method !== "POST") {
@@ -65,7 +81,6 @@ const app = {
     // Path-routed endpoints. Anything else falls through to the default
     // Gemini prompt proxy below, preserving the existing `POST /` contract
     // used by feedback/topic generation.
-    const pathname = new URL(request.url).pathname;
 
     if (pathname === DESCRIBE_PICTURE_PATH) {
       return handleDescribePictureRandomImage(env);
@@ -96,7 +111,7 @@ const app = {
     // is unchanged ({ prompt, responseMimeType? }) plus an OPTIONAL `task`
     // hint that selects the provider priority chain. iOS never names a
     // provider — only (optionally) the task type.
-    return handlePromptProxy(request, env);
+    return handlePromptProxy(request, env, auth);
   },
 };
 
@@ -112,7 +127,7 @@ export default withAuth(app);
  * the iOS clients already decode (`{ text }`), with optional debug-only
  * metadata appended (which the clients ignore).
  */
-async function handlePromptProxy(request, env) {
+async function handlePromptProxy(request, env, auth = {}) {
   let body;
   try {
     body = await request.json();
@@ -145,7 +160,9 @@ async function handlePromptProxy(request, env) {
       maxTokens: 2048,
       meta: { languageCode: typeof body?.languageCode === "string" ? body.languageCode : "" },
     },
-    env
+    env,
+    // Paid Premium: Claude Haiku first, then the same free chain as everyone.
+    { premium: auth.premium === true }
   );
 
   if (result.error || typeof result.text !== "string" || result.text.length === 0) {
@@ -643,9 +660,20 @@ async function handleListeningTranscribe(request, env) {
     durationSeconds = subtitles.length > 0 ? subtitles[subtitles.length - 1].endTime : null;
   }
 
+  // Audio length for the monthly transcription cap (limits.js): the last cue's
+  // end, or, without cues, an estimate from the file size at ~128 kbit/s.
+  // withAuth reads and removes this header; the client never sees it.
+  const countedSeconds =
+    typeof durationSeconds === "number" && durationSeconds > 0
+      ? durationSeconds
+      : Math.max(1, file.size / 16_000);
+
   return new Response(
     JSON.stringify({ transcriptText, subtitles, vttText, durationSeconds, detectedLanguage: result?.language ?? null }),
-    { status: 200, headers: JSON_HEADERS }
+    {
+      status: 200,
+      headers: { ...JSON_HEADERS, [AUDIO_SECONDS_HEADER]: String(Math.ceil(countedSeconds)) },
+    }
   );
 }
 

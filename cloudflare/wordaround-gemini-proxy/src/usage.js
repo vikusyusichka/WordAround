@@ -39,6 +39,8 @@ const KEEP_DAYS = 120;
  */
 export const usageKind = async (request) => {
   const { pathname } = new URL(request.url);
+  /* Paying and checking Premium are not AI requests: never counted or capped. */
+  if (pathname.startsWith("/api/billing/")) return null;
   const endpoint = ENDPOINT_KINDS[pathname];
   if (endpoint) return endpoint;
   try {
@@ -55,17 +57,21 @@ export const usageKind = async (request) => {
 export const usageDay = (now) => new Date(now).toISOString().slice(0, 10);
 
 /**
- * Adds one to today's count for (uid, kind). `uid` null = no sign-in.
- * Roughly one call in `cleanupEvery` also drops rows past KEEP_DAYS.
+ * Adds `amount` (default one request) to today's count for (uid, kind).
+ * `uid` null = no sign-in. Roughly one call in `cleanupEvery` also drops rows
+ * past KEEP_DAYS.
  */
-export const recordUsage = async (db, { uid, kind, now, random = Math.random, cleanupEvery = 200 }) => {
+export const recordUsage = async (
+  db,
+  { uid, kind, now, amount = 1, random = Math.random, cleanupEvery = 200 },
+) => {
   const day = usageDay(now);
   await db
     .prepare(
-      "INSERT INTO ai_usage (day, uid, kind, count) VALUES (?1, ?2, ?3, 1) " +
-        "ON CONFLICT (day, uid, kind) DO UPDATE SET count = count + 1",
+      "INSERT INTO ai_usage (day, uid, kind, count) VALUES (?1, ?2, ?3, ?4) " +
+        "ON CONFLICT (day, uid, kind) DO UPDATE SET count = count + excluded.count",
     )
-    .bind(day, uid ?? "-", kind)
+    .bind(day, uid ?? "-", kind, amount)
     .run();
   if (random() < 1 / cleanupEvery) {
     const oldest = usageDay(now - KEEP_DAYS * 86_400_000);

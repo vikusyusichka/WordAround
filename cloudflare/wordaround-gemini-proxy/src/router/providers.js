@@ -15,6 +15,7 @@
  * only ever placed in outbound provider headers / query strings.
  */
 
+import Anthropic from "@anthropic-ai/sdk";
 import { logDebug } from "./log.js";
 
 // Per-provider request timeout. A hung provider must fail over quickly so the
@@ -29,6 +30,7 @@ const DEFAULT_MODELS = {
   cerebras: "llama3.1-8b",
   cohere: "command-r-plus",
   deepseek: "deepseek-chat",
+  claude: "claude-haiku-5-5", // CLAUDE_MODEL overrides; paid Premium only
 };
 
 const GEMINI_ENDPOINT = (model) =>
@@ -232,10 +234,100 @@ async function callCohere(request, env) {
 }
 
 // ---------------------------------------------------------------------------
+// Claude (Anthropic) — paid Premium only; the router puts it first for
+// signed-in Premium accounts and never for anyone else.
+// ---------------------------------------------------------------------------
+
+// Haiku 5.5 always thinks a little (adaptive); effort sets how much. Quick,
+// formulaic tasks get "low"; stories and quizzes, which need more planning,
+// get "medium". Anything not listed gets "low".
+const CLAUDE_EFFORT = {
+  essay_generation: "low",
+  essay_hints: "low",
+  essay_scoring: "low",
+  my_texts_generation: "low",
+  reading_from_set: "low",
+  speed_reading: "low",
+  speaking_conversation: "low",
+  story_generation: "medium",
+  story_choices: "medium",
+  grammar_quiz_generation: "medium",
+};
+
+export const claudeEffortFor = (task) => CLAUDE_EFFORT[task] ?? "low";
+
+// Room for the model's thinking plus the answer (both count against it).
+const CLAUDE_MAX_TOKENS = 16_000;
+export const CLAUDE_TIMEOUT_MS = 25_000;
+
+const CLAUDE_JSON_SYSTEM =
+  "Reply with only the JSON the user asks for: no Markdown code fences and no text before or after it.";
+
+// Built per request (cheap); a test seam replaces it.
+let makeAnthropicClient = (env) =>
+  new Anthropic({
+    apiKey: env.ANTHROPIC_API_KEY,
+    // No retry and a short wait: the site gives up on an AI request after
+    // 45 s, and a stuck Claude must leave the free chain time to answer.
+    maxRetries: 0,
+    timeout: CLAUDE_TIMEOUT_MS,
+  });
+
+/** Test seam: replaces the Anthropic client factory; returns a restore function. */
+export function __setAnthropicClientFactory(factory) {
+  const previous = makeAnthropicClient;
+  makeAnthropicClient = factory;
+  return () => {
+    makeAnthropicClient = previous;
+  };
+}
+
+async function callClaude(request, env) {
+  const client = makeAnthropicClient(env);
+  // No temperature: Haiku 5.5 accepts only the default sampling settings.
+  const params = {
+    model: modelFor("claude", env),
+    max_tokens: Math.min(Math.max(CLAUDE_MAX_TOKENS, request.maxTokens ?? 0), 32_000),
+    output_config: { effort: claudeEffortFor(request.task) },
+    messages: [{ role: "user", content: request.prompt }],
+  };
+  if (request.responseFormat === "json") {
+    params.system = CLAUDE_JSON_SYSTEM;
+  }
+
+  let message;
+  try {
+    message = await client.messages.create(params);
+  } catch (err) {
+    if (err instanceof Anthropic.APIConnectionTimeoutError) throw new ProviderError("timeout");
+    if (err instanceof Anthropic.APIError && typeof err.status === "number") {
+      // 529 = overloaded: like a rate limit, park it for the cooldown.
+      if (err.status === 529) throw new ProviderError("overloaded", { status: 529, cooldown: true });
+      throw errorForStatus(err.status, "claude");
+    }
+    throw new ProviderError("network");
+  }
+
+  if (message.stop_reason === "refusal") throw new ProviderError("refusal");
+  if (message.stop_reason === "max_tokens") throw new ProviderError("truncated");
+
+  const text = message.content
+    .filter((block) => block.type === "text")
+    .map((block) => block.text)
+    .join("");
+  return ensureNonEmpty(text);
+}
+
+// ---------------------------------------------------------------------------
 // Adapter registry
 // ---------------------------------------------------------------------------
 
 export const PROVIDERS = {
+  claude: {
+    name: "claude",
+    isConfigured: (env) => Boolean(env.ANTHROPIC_API_KEY),
+    generate: (request, env) => callClaude(request, env),
+  },
   gemini: {
     name: "gemini",
     isConfigured: (env) => Boolean(env.GEMINI_API_KEY),
