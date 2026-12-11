@@ -50,14 +50,15 @@ PADDLE_ENV = "sandbox"
 # Uncomment and fill in from the Paddle dashboard (or set them in the Cloudflare
 # dashboard: keep_vars keeps those, but a line here would overwrite them).
 # Not set = checkout answers 503 "Payment is not set up yet."
-# PADDLE_PRICE_MONTHLY = "pri_…"
-# PADDLE_PRICE_MONTHLY_TRIAL = "pri_…"
-# PADDLE_PRICE_YEARLY = "pri_…"
-# PADDLE_PRICE_YEARLY_TRIAL = "pri_…"
+PADDLE_PRICE_MONTHLY = "pri_01m9hp5vgmcvx3ttjek12kka67"
+PADDLE_PRICE_MONTHLY_TRIAL = "pri_01m9hp09cpzkgg5fq25jyb5d3s"
+PADDLE_PRICE_YEARLY = "pri_01m9hp49ka0dfnynw5wgye8a7p"
+PADDLE_PRICE_YEARLY_TRIAL = "pri_01m9hp34v58srdmskg9vhc7qj3"
 # Kill switches, no code change needed: "off" = Premium AI uses the free chain /
 # no server caps at all.
 PREMIUM_MODEL = "on"
-LIMITS = "on"
+# "off" until paid Premium is live on the site (else free web accounts get the 60/day cap at once).
+LIMITS = "off"
 # Caps (defaults shown; see src/limits.js).
 # FREE_REQUESTS_PER_DAY = "60"
 # PREMIUM_REQUESTS_PER_DAY = "400"
